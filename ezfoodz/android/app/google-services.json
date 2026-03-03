@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "164107786597-ikolkvgus8er5b4vpsjvhdsdn0ooq5cr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "ezfoodz.com",
+            "certificate_hash": "5ff96a47364f8bed18cb128fb006eced873ddabe"
+          }
+        },
+        {
           "client_id": "164107786597-s0j81oahck5buva1qpir0dvulrh3cme7.apps.googleusercontent.com",
           "client_type": 3
         }

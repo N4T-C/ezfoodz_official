@@ -1,28 +1,26 @@
 from fastapi import APIRouter, Form, HTTPException, Header
-from init_db import get_conn
+from database import get_db, get_next_id
 from restaurant_auth import get_restaurant_from_token
 
 router = APIRouter(tags=["Menu Items"])
 
 
 @router.get("/menu/{restaurant_id}")
-def get_menu(restaurant_id: int, all: bool = False):
+async def get_menu(restaurant_id: int, all: bool = False):
     """Get menu items for a restaurant. If all=False (default), only available items."""
-    conn = get_conn()
-    c = conn.cursor()
+    db = get_db()
 
-    if all:
-        c.execute("SELECT id, name, category, cuisine, price, is_available FROM menu_items WHERE restaurant_id=?", (restaurant_id,))
-    else:
-        c.execute("SELECT id, name, category, cuisine, price, is_available FROM menu_items WHERE restaurant_id=? AND is_available=1", (restaurant_id,))
+    query = {"restaurant_id": restaurant_id}
+    if not all:
+        query["is_available"] = True
 
-    rows = c.fetchall()
-    conn.close()
-    return {"items": [dict(r) for r in rows]}
+    cursor = db.menu_items.find(query, {"_id": 0})
+    items = await cursor.to_list(length=500)
+    return {"items": items}
 
 
 @router.post("/menu/{restaurant_id}")
-def add_item(
+async def add_item(
     restaurant_id: int,
     authorization: str = Header(...),
     name: str = Form(...),
@@ -31,25 +29,29 @@ def add_item(
     price: float = Form(...)
 ):
     token = authorization.replace("Bearer ", "")
-    rid = get_restaurant_from_token(token)
+    rid = await get_restaurant_from_token(token)
     if rid != restaurant_id:
         raise HTTPException(status_code=403, detail="Not authorized")
 
-    conn = get_conn()
-    c = conn.cursor()
-    c.execute(
-        "INSERT INTO menu_items (restaurant_id, name, category, cuisine, price) VALUES (?,?,?,?,?)",
-        (restaurant_id, name, category, cuisine, price)
-    )
-    item_id = c.lastrowid
-    conn.commit()
-    conn.close()
+    db = get_db()
+    item_id = await get_next_id("menu_items")
 
-    return {"id": item_id, "name": name, "category": category, "cuisine": cuisine, "price": price, "is_available": 1}
+    item = {
+        "id": item_id,
+        "restaurant_id": restaurant_id,
+        "name": name,
+        "category": category,
+        "cuisine": cuisine,
+        "price": price,
+        "is_available": True,
+    }
+    await db.menu_items.insert_one(item)
+
+    return {"id": item_id, "name": name, "category": category, "cuisine": cuisine, "price": price, "is_available": True}
 
 
 @router.put("/menu/item/{item_id}")
-def edit_item(
+async def edit_item(
     item_id: int,
     authorization: str = Header(...),
     name: str = Form(""),
@@ -58,89 +60,63 @@ def edit_item(
     price: float = Form(0)
 ):
     token = authorization.replace("Bearer ", "")
-    conn = get_conn()
-    c = conn.cursor()
+    db = get_db()
 
-    # Verify ownership
-    c.execute("SELECT restaurant_id FROM menu_items WHERE id=?", (item_id,))
-    row = c.fetchone()
-    if not row:
-        conn.close()
+    item = await db.menu_items.find_one({"id": item_id})
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    rid = get_restaurant_from_token(token)
-    if rid != row["restaurant_id"]:
-        conn.close()
+    rid = await get_restaurant_from_token(token)
+    if rid != item["restaurant_id"]:
         raise HTTPException(status_code=403, detail="Not authorized")
 
-    updates = []
-    values = []
+    updates = {}
     if name:
-        updates.append("name=?")
-        values.append(name)
+        updates["name"] = name
     if category:
-        updates.append("category=?")
-        values.append(category)
+        updates["category"] = category
     if cuisine:
-        updates.append("cuisine=?")
-        values.append(cuisine)
+        updates["cuisine"] = cuisine
     if price > 0:
-        updates.append("price=?")
-        values.append(price)
+        updates["price"] = price
 
     if updates:
-        values.append(item_id)
-        c.execute(f"UPDATE menu_items SET {', '.join(updates)} WHERE id=?", values)
-        conn.commit()
+        await db.menu_items.update_one({"id": item_id}, {"$set": updates})
 
-    conn.close()
     return {"status": "updated"}
 
 
 @router.delete("/menu/item/{item_id}")
-def delete_item(item_id: int, authorization: str = Header(...)):
+async def delete_item(item_id: int, authorization: str = Header(...)):
     token = authorization.replace("Bearer ", "")
-    conn = get_conn()
-    c = conn.cursor()
+    db = get_db()
 
-    c.execute("SELECT restaurant_id FROM menu_items WHERE id=?", (item_id,))
-    row = c.fetchone()
-    if not row:
-        conn.close()
+    item = await db.menu_items.find_one({"id": item_id})
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    rid = get_restaurant_from_token(token)
-    if rid != row["restaurant_id"]:
-        conn.close()
+    rid = await get_restaurant_from_token(token)
+    if rid != item["restaurant_id"]:
         raise HTTPException(status_code=403, detail="Not authorized")
 
-    c.execute("DELETE FROM menu_items WHERE id=?", (item_id,))
-    conn.commit()
-    conn.close()
-
+    await db.menu_items.delete_one({"id": item_id})
     return {"status": "deleted"}
 
 
 @router.put("/menu/item/{item_id}/toggle")
-def toggle_item(item_id: int, authorization: str = Header(...)):
+async def toggle_item(item_id: int, authorization: str = Header(...)):
     token = authorization.replace("Bearer ", "")
-    conn = get_conn()
-    c = conn.cursor()
+    db = get_db()
 
-    c.execute("SELECT restaurant_id, is_available FROM menu_items WHERE id=?", (item_id,))
-    row = c.fetchone()
-    if not row:
-        conn.close()
+    item = await db.menu_items.find_one({"id": item_id})
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    rid = get_restaurant_from_token(token)
-    if rid != row["restaurant_id"]:
-        conn.close()
+    rid = await get_restaurant_from_token(token)
+    if rid != item["restaurant_id"]:
         raise HTTPException(status_code=403, detail="Not authorized")
 
-    new_status = 0 if row["is_available"] else 1
-    c.execute("UPDATE menu_items SET is_available=? WHERE id=?", (new_status, item_id))
-    conn.commit()
-    conn.close()
+    new_status = not item["is_available"]
+    await db.menu_items.update_one({"id": item_id}, {"$set": {"is_available": new_status}})
 
-    return {"is_available": bool(new_status)}
+    return {"is_available": new_status}

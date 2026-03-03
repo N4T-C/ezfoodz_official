@@ -1,9 +1,16 @@
-from passlib.context import CryptContext
+import bcrypt
 
-pwd = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=4)
 
 def hash_password(password: str) -> str:
-    return pwd.hash(password)
+    """Hash a password using bcrypt directly (no passlib)."""
+    pwd_bytes = password.encode("utf-8")
+    salt = bcrypt.gensalt(rounds=4)
+    return bcrypt.hashpw(pwd_bytes, salt).decode("utf-8")
+
 
 def verify_password(password: str, hashed: str) -> bool:
-    return pwd.verify(password, hashed)
+    """Verify a password against a bcrypt hash."""
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False

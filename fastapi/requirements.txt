@@ -1,7 +1,10 @@
 fastapi[all]
 uvicorn[standard]
 pydantic[email]
-passlib[bcrypt]
+bcrypt
 python-multipart
 aiofiles
 email-validator
+motor
+pymongo
+certifi

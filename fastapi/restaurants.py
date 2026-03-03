@@ -1,50 +1,39 @@
-from fastapi import APIRouter, Form, HTTPException, Header, UploadFile, File, Query
-from init_db import get_conn
+from fastapi import APIRouter, Form, HTTPException, Header, UploadFile, File
+from database import get_db
 from restaurant_auth import get_restaurant_from_token
 import os
-import shutil
 
 router = APIRouter(tags=["Restaurants"])
 
 
 @router.get("/restaurants")
-def list_restaurants():
-    conn = get_conn()
-    c = conn.cursor()
-    c.execute("SELECT id, name, description, cuisine_type, address, phone, image_path, is_open, rating FROM restaurants")
-    rows = c.fetchall()
-    conn.close()
-
+async def list_restaurants():
+    db = get_db()
+    cursor = db.restaurants.find({}, {"_id": 0, "password": 0})
     restaurants = []
-    for r in rows:
-        d = dict(r)
-        if d["image_path"]:
-            d["image_url"] = f"/uploads/{d['image_path']}"
+    async for r in cursor:
+        if r.get("image_path"):
+            r["image_url"] = f"/uploads/{r['image_path']}"
         else:
-            d["image_url"] = ""
-        restaurants.append(d)
+            r["image_url"] = ""
+        restaurants.append(r)
 
     return {"restaurants": restaurants}
 
 
 @router.get("/restaurants/{restaurant_id}")
-def get_restaurant(restaurant_id: int):
-    conn = get_conn()
-    c = conn.cursor()
-    c.execute("SELECT id, name, description, cuisine_type, address, phone, image_path, is_open, rating FROM restaurants WHERE id=?", (restaurant_id,))
-    row = c.fetchone()
-    conn.close()
-
-    if not row:
+async def get_restaurant(restaurant_id: int):
+    db = get_db()
+    rest = await db.restaurants.find_one({"id": restaurant_id}, {"_id": 0, "password": 0})
+    if not rest:
         raise HTTPException(status_code=404, detail="Restaurant not found")
 
-    d = dict(row)
-    d["image_url"] = f"/uploads/{d['image_path']}" if d["image_path"] else ""
-    return d
+    rest["image_url"] = f"/uploads/{rest['image_path']}" if rest.get("image_path") else ""
+    return rest
 
 
 @router.put("/restaurants/{restaurant_id}")
-def update_restaurant(
+async def update_restaurant(
     restaurant_id: int,
     authorization: str = Header(...),
     name: str = Form(""),
@@ -54,62 +43,45 @@ def update_restaurant(
     phone: str = Form("")
 ):
     token = authorization.replace("Bearer ", "")
-    rid = get_restaurant_from_token(token)
+    rid = await get_restaurant_from_token(token)
     if rid != restaurant_id:
         raise HTTPException(status_code=403, detail="Not authorized for this restaurant")
 
-    conn = get_conn()
-    c = conn.cursor()
-
-    # Only update fields that are provided
-    updates = []
-    values = []
+    updates = {}
     if name:
-        updates.append("name=?")
-        values.append(name)
+        updates["name"] = name
     if description:
-        updates.append("description=?")
-        values.append(description)
+        updates["description"] = description
     if cuisine_type:
-        updates.append("cuisine_type=?")
-        values.append(cuisine_type)
+        updates["cuisine_type"] = cuisine_type
     if address:
-        updates.append("address=?")
-        values.append(address)
+        updates["address"] = address
     if phone:
-        updates.append("phone=?")
-        values.append(phone)
+        updates["phone"] = phone
 
     if updates:
-        values.append(restaurant_id)
-        c.execute(f"UPDATE restaurants SET {', '.join(updates)} WHERE id=?", values)
-        conn.commit()
+        db = get_db()
+        await db.restaurants.update_one({"id": restaurant_id}, {"$set": updates})
 
-    conn.close()
     return {"status": "updated"}
 
 
 @router.put("/restaurants/{restaurant_id}/toggle")
-def toggle_restaurant(restaurant_id: int, authorization: str = Header(...)):
+async def toggle_restaurant(restaurant_id: int, authorization: str = Header(...)):
     token = authorization.replace("Bearer ", "")
-    rid = get_restaurant_from_token(token)
+    rid = await get_restaurant_from_token(token)
     if rid != restaurant_id:
         raise HTTPException(status_code=403, detail="Not authorized for this restaurant")
 
-    conn = get_conn()
-    c = conn.cursor()
-    c.execute("SELECT is_open FROM restaurants WHERE id=?", (restaurant_id,))
-    row = c.fetchone()
-    if not row:
-        conn.close()
+    db = get_db()
+    rest = await db.restaurants.find_one({"id": restaurant_id})
+    if not rest:
         raise HTTPException(status_code=404, detail="Restaurant not found")
 
-    new_status = 0 if row["is_open"] else 1
-    c.execute("UPDATE restaurants SET is_open=? WHERE id=?", (new_status, restaurant_id))
-    conn.commit()
-    conn.close()
+    new_status = not rest["is_open"]
+    await db.restaurants.update_one({"id": restaurant_id}, {"$set": {"is_open": new_status}})
 
-    return {"is_open": bool(new_status)}
+    return {"is_open": new_status}
 
 
 @router.post("/restaurants/{restaurant_id}/image")
@@ -119,7 +91,7 @@ async def upload_restaurant_image(
     file: UploadFile = File(...)
 ):
     token = authorization.replace("Bearer ", "")
-    rid = get_restaurant_from_token(token)
+    rid = await get_restaurant_from_token(token)
     if rid != restaurant_id:
         raise HTTPException(status_code=403, detail="Not authorized for this restaurant")
 
@@ -132,10 +104,7 @@ async def upload_restaurant_image(
         content = await file.read()
         f.write(content)
 
-    conn = get_conn()
-    c = conn.cursor()
-    c.execute("UPDATE restaurants SET image_path=? WHERE id=?", (filename, restaurant_id))
-    conn.commit()
-    conn.close()
+    db = get_db()
+    await db.restaurants.update_one({"id": restaurant_id}, {"$set": {"image_path": filename}})
 
     return {"status": "uploaded", "image_url": f"/uploads/{filename}"}

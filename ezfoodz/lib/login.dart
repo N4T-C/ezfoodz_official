@@ -45,7 +45,7 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> doGoogleLogin() async {
     setState(() { loading = true; error = null; });
     try {
-      final GoogleSignIn gsi = GoogleSignIn();
+      final GoogleSignIn gsi = GoogleSignIn(scopes: ['email']);
       final GoogleSignInAccount? gAccount = await gsi.signIn();
       if (gAccount == null) {
         setState(() => loading = false);

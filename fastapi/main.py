@@ -1,6 +1,8 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from database import connect_db, close_db
 from init_db import init_db
 from auth import router as auth_router
 from restaurant_auth import router as restaurant_auth_router
@@ -9,7 +11,18 @@ from menu_items import router as menu_items_router
 from orders import router as orders_router
 import os
 
-app = FastAPI(title="EZFOODZ API", version="2.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    await connect_db()
+    await init_db()
+    yield
+    # Shutdown
+    await close_db()
+
+
+app = FastAPI(title="EZFOODZ API", version="3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -31,10 +44,7 @@ app.include_router(restaurants_router)
 app.include_router(menu_items_router)
 app.include_router(orders_router)
 
-@app.on_event("startup")
-def startup():
-    init_db()
 
 @app.get("/")
 def root():
-    return {"status": "EZFOODZ backend running", "version": "2.0"}
+    return {"status": "EZFOODZ backend running", "version": "3.0", "database": "MongoDB"}

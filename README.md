@@ -139,7 +139,7 @@ ezfoodz-flutter/
 - **Android Studio** (for Android emulator/device testing)
 
 ---
-
+# create 2 wsl(fastapi and restaurant) and 1 powershell terminal (flutter app)
 ### 1. Backend Setup (FastAPI)
 
 ```bash
